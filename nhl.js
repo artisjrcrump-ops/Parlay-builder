@@ -196,7 +196,7 @@ function fillTicket(cands, used, R, plan, perGame) {
   let dec = 1;
   const fits = (c, kinds) => kinds.has(c.kind) && !used.has(c.id) && !legs.includes(c)
     && legs.filter((l) => l.gameId === c.gameId).length < perGame && nhlPlayerOk(legs, c)
-    && dec * c.dec <= R.hi * 1.1;
+    && dec * c.dec * 1.3 ** Math.max(0, R.min - legs.length - 1) <= R.hi * 1.1; // leave room for the legs still to come
   for (const kind of plan) {
     if (legs.length >= R.max) break;
     const pick = cands.find((c) => fits(c, new Set([kind]))) || (kind !== "two" && cands.find((c) => fits(c, SAFE)));
@@ -216,7 +216,7 @@ function nhlSurvivor(cands, count = 3) {
   const R = NHL_RULES.survivor;
   const used = new Set();
   const tickets = [];
-  const pool = cands.filter((c) => c.kind !== "two" && c.kind !== "pt2" && (c.kind !== "ags" || c.dec <= 3.6));
+  const pool = cands.filter((c) => c.kind !== "two" && c.kind !== "pt2" && (c.kind !== "ags" || c.dec <= 3.6) && c.dec >= 1.2);
   for (let t = 0; t < count; t++) {
     const { legs, dec } = fillTicket(pool, used, R, ["ags", "pt1", "ags", "sog", "pt1"], 1);
     if (legs.length < R.min) break;
@@ -231,7 +231,7 @@ function nhlMoonshot(cands, count = 3) {
   const R = NHL_RULES.moon;
   const used = new Set();
   const tickets = [];
-  const pool = cands.filter((c) => c.kind !== "ags" || c.dec <= 4.5);
+  const pool = cands.filter((c) => (c.kind !== "ags" || c.dec <= 4.5) && c.dec >= 1.2); // skip -500+ near-locks
   for (let t = 0; t < count; t++) {
     const { legs, dec } = fillTicket(pool, used, R, ["two", "ags", "ags", "ags", "pt2", "pt1", "sog", "pt1"], 2);
     if (legs.length < R.min) break;
