@@ -30,6 +30,14 @@ const KEY_STATS = {
     { key: "rushRec", label: "Rush+Rec" },
     { key: "tds", label: "TDs" },
   ],
+  hockey: [
+    { key: "goals", label: "G" },
+    { key: "assists", label: "A" },
+    { key: "points", label: "PTS" },
+    { key: "shotsTotal", label: "SOG" },
+    { key: "ppp", label: "PPP" },
+    { key: "timeOnIcePerGame", label: "TOI" },
+  ],
 };
 
 const FOOTBALL_POSITIONS = ["QB", "RB", "WR", "TE"];
@@ -86,8 +94,10 @@ async function loadRoster(teamId) {
   if (sheet.rosters[key]) return sheet.rosters[key];
   const data = await getJSON(`${SITE}${LEAGUES[state.league].path}/teams/${teamId}/roster`);
   let players = data.athletes || [];
-  // Football rosters come grouped by unit; basketball is a flat list.
-  if (players[0]?.items) {
+  // Football rosters come grouped by unit, hockey by position; basketball is a flat list.
+  if (players[0]?.items && sportOf(state.league) === "hockey") {
+    players = players.filter((grp) => !/goal/i.test(grp.position || "")).flatMap((grp) => grp.items);
+  } else if (players[0]?.items) {
     players = players.filter((grp) => grp.position === "offense").flatMap((grp) => grp.items);
     players = players.filter((p) => FOOTBALL_POSITIONS.includes(p.position?.abbreviation));
     const order = (p) => FOOTBALL_POSITIONS.indexOf(p.position?.abbreviation);
@@ -156,10 +166,13 @@ async function loadGameLog(playerId, league = state.league, fresh = false, seaso
             const [made] = String(raw).split("-");
             stats[n.split("-")[0]] = parseFloat(made) || 0;
           } else {
-            stats[n] = parseFloat(String(raw).replace(/,/g, "")) || 0;
+            const str = String(raw);
+            stats[n] = /^\d+:\d\d$/.test(str) ? Math.round((parseInt(str, 10) + parseInt(str.split(":")[1], 10) / 60) * 10) / 10
+              : parseFloat(str.replace(/,/g, "")) || 0;
           }
         });
         stats.threes = stats.threePointFieldGoalsMade ?? 0;
+        stats.ppp = (stats.powerPlayGoals || 0) + (stats.powerPlayAssists || 0);
         stats.pra = (stats.points || 0) + (stats.totalRebounds || 0) + (stats.assists || 0);
         stats.tds = (stats.rushingTouchdowns || 0) + (stats.receivingTouchdowns || 0);
         stats.rushRec = (stats.rushingYards || 0) + (stats.receivingYards || 0);
@@ -282,13 +295,17 @@ async function openPlayer(playerId) {
           const t = lines.twoTd;
           return `<td>${a || t ? `${a ? `ATD ${a.over}` : ""}<br><small>${t ? `2+ ${t.over}` : ""}</small>` : "–"}</td>`;
         }
+        if (s.key === "goals") {
+          const a = lines.anytimeGoal;
+          return `<td>${a ? `Goal ${a.over > 0 ? "+" : ""}${a.over}` : "–"}</td>`;
+        }
         if (s.key === "dd") return `<td>${lines.doubleDouble ? `Yes ${lines.doubleDouble.over}` : "–"}</td>`;
         const l = lines[s.key];
         return `<td>${l ? `${l.line}<br><small>${l.over ?? ""}/${l.under ?? ""}</small>` : "–"}</td>`;
       }).join("")}</tr>
       <tr class="edge"><td>Est. vs line</td>${stats.map((s) => {
         const l = lines[s.key];
-        if (!l || s.key === "tds" || s.key === "dd") return "<td></td>";
+        if (!l || s.key === "tds" || s.key === "dd" || s.key === "goals") return "<td></td>";
         const d = estimate(s.key) - l.line;
         return `<td class="${d >= 0 ? "up" : "down"}">${d >= 0 ? "+" : ""}${fmt(d, s.key)}</td>`;
       }).join("")}</tr>` : "";
@@ -316,7 +333,7 @@ async function openPlayer(playerId) {
       ${propPicker({ player: p.name, playerId, team: team.abbr, opp: opp.abbr, game: g, stats, lines, estimate, rows })}
       ${altTable({ rows, lines, stats, opp: opp.abbr, home: sheet.side === "home" })}`;
     // Matchup for each key stat: e.g. points, rebounds, assists and 3s allowed to this position.
-    const checks = sportOf(state.league) === "football"
+    const checks = sportOf(state.league) === "hockey" ? [] : sportOf(state.league) === "football"
       ? [["receivingYards", "Yards"], ["tds", "TDs"]]
       : [["points", "Points"], ["totalRebounds", "Rebounds"], ["assists", "Assists"], ["threes", "3s"]];
     if (sportOf(state.league) === "football" && /RB|FB/.test(p.pos)) checks[0][0] = "rushingYards";

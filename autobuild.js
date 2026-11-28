@@ -60,7 +60,7 @@ const PROP_LABEL = {
   passingYards: "Pass Yds", passingTouchdowns: "Pass TD", rushingYards: "Rush Yds",
   receptions: "Rec", receivingYards: "Rec Yds", anytimeTd: "Anytime TD", twoTd: "2+ TDs",
   passingAttempts: "Pass Att", completions: "Completions", interceptions: "INT", longReception: "Long Rec",
-  rushRec: "Rush+Rec Yds",
+  rushRec: "Rush+Rec Yds", goals: "Goals", shotsTotal: "SOG", anytimeGoal: "Anytime goal",
 };
 
 // Big favorites: starters may sit late, so bench players get extra minutes on both sides.
@@ -280,6 +280,7 @@ async function scorePlayer(g, p, totalPct = 0.5, yourWay = false) {
 }
 
 async function buildCandidates(progress) {
+  if (sportOf(state.league) === "hockey") return hockeyCandidates(progress); // nhl.js
   const games = state.games.filter((g) => g.state === "pre");
   if (!games.length) throw new Error("No upcoming games on this day.");
   const totals = games.map((g) => g.odds?.total || 0).sort((a, b) => a - b);
@@ -415,6 +416,9 @@ const AUTO_MODES = {
     ["fbplus", "SGP+: TD + passing + catches (10 legs)"], ["ladder", "Same-game ladder (6-9 X+ legs)"], ["pergame", "One X+ leg per game (8 games)"], ["smart", "Best lines pool"], ["altplus", "Alt-line SGP+ (multi-game)"], ["alt", "Alternate lines (SGP)"], ["mixed", "Mixed: 5 themed parlays"], ["blowout", "Blowout bench overs"], ["anytimeTd", "Anytime TD"], ["passingYards", "Passing yards"],
     ["rushingYards", "Rushing yards"], ["receivingYards", "Receiving yards"], ["receptions", "Receptions"],
   ],
+  hockey: [
+    ["nhlsurvivor", "NHL survivor: 5-6 legs, 1 per game"], ["nhlmoon", "NHL moonshot: 7-8 legs (+2+ goals spot)"], ["nhlgoals", "NHL goal scorers + 2+ goal spots"],
+  ],
 };
 
 // 5 parlays from one prop type, best picks spread snake-style so #1 isn't the only good one.
@@ -459,7 +463,7 @@ function buildStatN(cands, label, fit, count) {
 function autoModes(leagues) {
   const sports = new Set(leagues.map(sportOf));
   const seen = new Set();
-  return ["basketball", "football"].filter((s) => sports.has(s))
+  return ["basketball", "football", "hockey"].filter((s) => sports.has(s))
     .flatMap((s) => AUTO_MODES[s])
     .filter(([k]) => !seen.has(k) && seen.add(k));
 }
@@ -473,6 +477,9 @@ function renderAuto() {
   const header = `${sportChips()}${c.failed.length ? `<p class="note">Couldn't load ${c.failed.join(", ")} right now.</p>` : ""}<label class="mode"><span>Build</span><select id="auto-mode">${modes
     .map(([k, l]) => `<option value="${k}" ${k === mode ? "selected" : ""}>${l}</option>`).join("")}</select></label>${skippedNote(all)}`;
   sheet.smart = null;
+  if (mode.startsWith("nhl")) return renderHockey(header, all.filter((c) => c.nhl), mode);
+  const allNoHockey = all.filter((c) => !c.nhl);
+  all.length = 0; all.push(...allNoHockey); // hockey legs only go in the NHL builds
   if (mode === "fbplus") return renderFootballPlus(header, all);
   if (mode === "ladder" || mode === "pergame") return renderLadder(header, all, mode);
   if (mode === "smart") return renderSmart(header, all);

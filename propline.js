@@ -4,7 +4,7 @@
 // 10 minutes, so the free 1,000 requests a day go a long way.
 // Shares globals from the other scripts (state, LEAGUES, loadPref, savePref, norm).
 
-const PL_SPORT = { nba: "basketball_nba", ncaab: "basketball_ncaab", nfl: "football_nfl", ncaaf: "football_ncaaf" };
+const PL_SPORT = { nba: "basketball_nba", ncaab: "basketball_ncaab", nfl: "football_nfl", ncaaf: "football_ncaaf", nhl: "hockey_nhl" };
 const PL_TTL = 10 * 60 * 1000;
 const PL_BOOKS = ["fanduel", "draftkings"];
 
@@ -15,6 +15,7 @@ const PL_STAT = {
   player_steals: "steals", player_blocks: "blocks",
   player_pass_yds: "passingYards", player_rush_yds: "rushingYards", player_reception_yds: "receivingYards",
   player_receptions: "receptions", player_rush_reception_yds: "rushRec", player_pass_completions: "completions",
+  player_shots_on_goal: "shotsTotal",
   player_pass_attempts: "passingAttempts", player_pass_tds: "passingTouchdowns", player_pass_interceptions: "interceptions",
 };
 // Yes-only markets, shaped like espnodds.js's ESPN_YES entries.
@@ -22,8 +23,10 @@ const PL_YES = {
   player_anytime_td: { key: "anytimeTd", statKey: "tds", line: 0.5, label: "Anytime TD", maxDec: 4 },
   player_2plus_td: { key: "twoTd", statKey: "tds", line: 1.5, label: "2+ TDs", maxDec: 12 },
   player_double_double: { key: "doubleDouble", statKey: "dd", line: 0.5, label: "Double-double", maxDec: 6 },
+  player_goals: { key: "anytimeGoal", statKey: "goals", line: 0.5, label: "Anytime goal", maxDec: 8 },
 };
-const PL_MARKETS = { basketball: Object.keys(PL_STAT).filter((k) => !/pass|rush|recep/.test(k)).concat("player_double_double"),
+const PL_MARKETS = { hockey: ["player_goals", "player_points", "player_assists", "player_shots_on_goal"],
+  basketball: Object.keys(PL_STAT).filter((k) => !/pass|rush|recep|shots_on_goal/.test(k)).concat("player_double_double"),
   football: Object.keys(PL_STAT).filter((k) => /pass|rush|recep/.test(k)).concat("player_anytime_td", "player_2plus_td") };
 
 const plMem = {};

@@ -15,6 +15,9 @@ const ALT_STEPS = {
   rushRec: [25, 40, 50, 60, 70, 80, 90, 100, 125], completions: [10, 15, 18, 20, 22, 25, 28],
 };
 
+// Hockey's ladders (FanDuel's 1+/2+ points, 2+/3+ shots...); same stat names as basketball.
+const ALT_STEPS_NHL = { goals: [1, 2], assists: [1, 2], points: [1, 2, 3], shotsTotal: [1, 2, 3, 4, 5, 6] };
+
 const rate = (hit, n) => (n ? hit / n : 0);
 
 // Hit counts for one rung: last 5, all games, vs this opponent, home/away like tonight.
@@ -33,7 +36,7 @@ function rungHits(rows, statKey, thr, opp, home) {
 
 // Every rung for one prop, with hit rates and FanDuel's price (or an estimate).
 function altLadder({ rows, statKey, l, opp, home }) {
-  const steps = ALT_STEPS[statKey];
+  const steps = (sportOf(state.league) === "hockey" ? ALT_STEPS_NHL : ALT_STEPS)[statKey];
   if (!steps || !rows.length) return [];
   const vals = rows.map((r) => r.stats[statKey] || 0);
   const mean = vals.reduce((a, b) => a + b, 0) / vals.length;

@@ -219,7 +219,7 @@ async function openLive() {
   const token = (sheet.liveToken = (sheet.liveToken || 0) + 1);
   const games = [];
   const failed = [];
-  for (const key of sportsOn()) {
+  for (const key of sportsOn().filter((k) => GAME_CLOCK[k])) { // no live hockey projections yet
     try {
       games.push(...await liveLeague(key, status));
     } catch {

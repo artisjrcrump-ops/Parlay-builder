@@ -6,6 +6,7 @@ const LEAGUES = {
   ncaab: { label: "NCAAB", path: "basketball/mens-college-basketball", query: "&groups=50&limit=400" },
   nfl: { label: "NFL", path: "football/nfl", query: "" },
   ncaaf: { label: "NCAAF", path: "football/college-football", query: "&groups=80&limit=400" },
+  nhl: { label: "NHL", path: "hockey/nhl", query: "" },
 };
 
 const SITE = "https://site.api.espn.com/apis/site/v2/sports/";
@@ -73,6 +74,7 @@ async function loadRanks(key) {
 }
 
 function gamesPlayed(stats) {
+  if (stats.gamesPlayed?.value) return stats.gamesPlayed.value;
   const rec = stats.overall?.displayValue || stats.overall?.summary;
   if (rec && /^\d+-\d+/.test(rec)) return rec.split("-").reduce((sum, n) => sum + (parseInt(n, 10) || 0), 0);
   const w = stats.wins?.value || 0;

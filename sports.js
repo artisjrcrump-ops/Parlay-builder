@@ -1,5 +1,5 @@
 // All-sports slates: Auto parlays, Hottest 10 and the Bank builder pull picks from every
-// sport turned on with the chips (NBA, NCAAB, NFL, NCAAF), for the day shown on the board.
+// sport turned on with the chips (NBA, NCAAB, NFL, NCAAF, NHL), for the day shown on the board.
 // Same-game parlays stay one game at a time.
 // Shares globals from the other scripts (state, sheet, $, LEAGUES, SITE, getJSON, ymd,
 // loadRanks, parseGame, buildCandidates, loadPref, savePref).
