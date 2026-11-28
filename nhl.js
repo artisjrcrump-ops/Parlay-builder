@@ -53,8 +53,11 @@ async function nhlScorePlayer(g, p, ctx) {
   const isD = p.pos === "D";
   const pp1 = ppp10 >= 3; // proxy: 3+ power-play points in his last 10 = on the top unit
   const oppGa = ctx.ga[opp.id] ?? ctx.avgGa;
-  const tiredMe = rows[0] && g.date - rows[0].date < 36 * 3600 * 1000;
-  const tiredOpp = ctx.yesterday.has(opp.id);
+  // Back-to-backs only matter when one side is rested and the other isn't.
+  const b2bMe = !!rows[0] && g.date - rows[0].date < 36 * 3600 * 1000;
+  const b2bOpp = ctx.yesterday.has(opp.id);
+  const tiredMe = b2bMe && !b2bOpp;
+  const tiredOpp = b2bOpp && !b2bMe;
   const total = parseFloat(g.odds?.total) || null;
 
   // Expected goals tonight: his shots (last 5 weighted) x his shooting %, nudged for the matchup.
@@ -71,7 +74,7 @@ async function nhlScorePlayer(g, p, ctx) {
     toi5 ? `${toi5.toFixed(1)} min` : "",
     pp1 ? "PP1" : "",
     oppGa >= NHL_RULES.oppGa ? `${opp.abbr} allows ${oppGa.toFixed(1)}/g` : "",
-    tiredOpp ? `${opp.abbr} on a back-to-back` : "",
+    tiredOpp ? `${opp.abbr} tired (back-to-back), his team rested` : "",
     tiredMe ? "his team on a back-to-back" : "",
     total ? `total ${total}` : "",
   ].filter(Boolean).join(" · ");
@@ -185,51 +188,53 @@ function nhlPlayerOk(legs, c) {
   return pair.has("sog") && !pair.has("two");
 }
 
-// Survivor: one leg per game, about a third anytime goals and the rest points/shots, until +2700..+4500.
+// Fill one ticket from a plan of leg kinds, never past the payout range, then top it up with
+// safer legs (1+ point, shots) until it has enough legs and reaches the range.
+const SAFE = new Set(["pt1", "sog"]);
+function fillTicket(cands, used, R, plan, perGame) {
+  const legs = [];
+  let dec = 1;
+  const fits = (c, kinds) => kinds.has(c.kind) && !used.has(c.id) && !legs.includes(c)
+    && legs.filter((l) => l.gameId === c.gameId).length < perGame && nhlPlayerOk(legs, c)
+    && dec * c.dec <= R.hi * 1.1;
+  for (const kind of plan) {
+    if (legs.length >= R.max) break;
+    const pick = cands.find((c) => fits(c, new Set([kind]))) || (kind !== "two" && cands.find((c) => fits(c, SAFE)));
+    if (pick) { legs.push(pick); dec *= pick.dec; }
+  }
+  while (legs.length < R.max && (legs.length < R.min || dec < R.lo)) {
+    const pick = cands.find((c) => fits(c, SAFE)) || cands.find((c) => fits(c, new Set(["ags", "pt2"])));
+    if (!pick) break;
+    legs.push(pick);
+    dec *= pick.dec;
+  }
+  return { legs, dec };
+}
+
+// Survivor: one leg per game, anytime goals mixed with safer legs, about +2700 to +4500.
 function nhlSurvivor(cands, count = 3) {
   const R = NHL_RULES.survivor;
   const used = new Set();
   const tickets = [];
+  const pool = cands.filter((c) => c.kind !== "two" && c.kind !== "pt2" && (c.kind !== "ags" || c.dec <= 3.6));
   for (let t = 0; t < count; t++) {
-    const byGame = {};
-    cands.filter((c) => c.kind !== "two" && c.kind !== "pt2" && !used.has(c.id)).forEach((c) => (byGame[c.gameId] ||= []).push(c));
-    const games = Object.values(byGame).sort((a, b) => nhlScore(b[0]) - nhlScore(a[0]));
-    const legs = [];
-    let dec = 1;
-    for (const g of games) {
-      if (legs.length >= R.max || (legs.length >= R.min && dec >= R.lo)) break;
-      const agsCount = legs.filter((l) => l.kind === "ags").length;
-      const wantGoal = agsCount < Math.ceil((legs.length + 1) / 3) && dec * 3 <= R.hi;
-      const pick = (wantGoal && g.find((c) => c.kind === "ags")) || g.find((c) => c.kind !== "ags" && dec * c.dec <= R.hi * 1.2) || g[0];
-      legs.push(pick);
-      dec *= pick.dec;
-    }
-    if (legs.length < 4) break;
+    const { legs, dec } = fillTicket(pool, used, R, ["ags", "pt1", "ags", "sog", "pt1"], 1);
+    if (legs.length < R.min) break;
     legs.forEach((c) => used.add(c.id));
     tickets.push({ name: `Survivor #${tickets.length + 1}`, legs, dec });
   }
   return tickets;
 }
 
-// Moonshot: 7-8 legs, max 2 per game (both teams OK), at most one 2+ goals leg, until +6000..+7500.
+// Moonshot: 7-8 legs, up to 2 per game (both teams OK), at most one 2+ goals leg, about +6000 to +7500.
 function nhlMoonshot(cands, count = 3) {
   const R = NHL_RULES.moon;
   const used = new Set();
   const tickets = [];
+  const pool = cands.filter((c) => c.kind !== "ags" || c.dec <= 4.5);
   for (let t = 0; t < count; t++) {
-    const legs = [];
-    let dec = 1;
-    const two = cands.find((c) => c.kind === "two" && !used.has(c.id));
-    if (two) { legs.push(two); dec *= two.dec; }
-    for (const c of cands) {
-      if (legs.length >= R.max || (legs.length >= R.min && dec >= R.lo)) break;
-      if (used.has(c.id) || legs.includes(c) || c.kind === "two") continue;
-      if (legs.filter((l) => l.gameId === c.gameId).length >= 2 || !nhlPlayerOk(legs, c)) continue;
-      if (legs.length >= R.min - 1 && dec * c.dec > R.hi * 1.3) continue;
-      legs.push(c);
-      dec *= c.dec;
-    }
-    if (legs.length < R.min - 1) break;
+    const { legs, dec } = fillTicket(pool, used, R, ["two", "ags", "ags", "ags", "pt2", "pt1", "sog", "pt1"], 2);
+    if (legs.length < R.min) break;
     legs.forEach((c) => used.add(c.id));
     tickets.push({ name: `Moonshot #${tickets.length + 1}`, legs, dec });
   }
