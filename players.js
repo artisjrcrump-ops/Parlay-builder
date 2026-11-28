@@ -251,7 +251,7 @@ async function openPlayer(playerId) {
   try {
     const { rows, names } = await loadGameLog(playerId);
     if (sheet.game !== g) return;
-    const has = new Set([...names.map((n) => n.split("-")[0]), "threes", "pra"]);
+    const has = new Set([...names.map((n) => n.split("-")[0]), "threes", "pra", "ppp"]);
     if (has.has("rushingTouchdowns") || has.has("receivingTouchdowns")) has.add("tds");
     if (has.has("rushingYards") && has.has("receivingYards")) has.add("rushRec");
     let stats = KEY_STATS[sportOf(state.league)].filter((s) => has.has(s.key));
