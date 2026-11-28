@@ -23,6 +23,33 @@ const mean = (rows, f) => (rows.length ? sum(rows, f) / rows.length : 0);
 const priceOf = (l, thr) => (!l ? null : l.line === thr - 0.5 ? l.over : l.alts?.[thr - 0.5]?.over ?? null);
 const fmtOdds = (o) => (o > 0 ? `+${o}` : `${o}`);
 
+// Goals each team is expected to score: game total split by the moneyline (FanDuel via PropLine,
+// ESPN's line if FanDuel's isn't up). A -190 favorite in a 6.5 total is about 3.6; a +160 dog in
+// a 5.5 total about 2.4. Lux: 3.5+ strong boost, 3.3+ small boost, 2.5-2.69 penalty (elite
+// signals only), under 2.5 left out of auto builds; 2+ goals needs 3.3+.
+async function nhlImplied(g) {
+  const evs = await plSlate("nhl").catch(() => null);
+  const ev = evs?.find((e) => teamMatches(e.home, g.home) && teamMatches(e.away, g.away));
+  const gl = ev?.gameLines?.fanduel || ev?.gameLines?.draftkings;
+  const mlOf = (team) => gl && Object.entries(gl.ml).find(([n]) => teamMatches(n, team))?.[1];
+  let total = gl?.total;
+  let mh = mlOf(g.home);
+  let ma = mlOf(g.away);
+  let src = "FanDuel";
+  if (!total || mh == null || ma == null) {
+    total = parseFloat(g.odds?.total);
+    mh = parseInt(g.odds?.mlHome, 10);
+    ma = parseInt(g.odds?.mlAway, 10);
+    src = "ESPN";
+  }
+  if (!Number.isFinite(total) || !Number.isFinite(mh) || !Number.isFinite(ma)) return null;
+  const ph = 1 / decimal(mh);
+  const pa = 1 / decimal(ma);
+  const pHome = ph / (ph + pa); // no-vig win chance
+  const home = total * (0.5 + (pHome - 0.5) * 0.45);
+  return { home, away: total - home, total, src };
+}
+
 // Teams that played yesterday (back-to-back tonight).
 async function playedYesterday() {
   const d = new Date(state.date);
@@ -58,7 +85,10 @@ async function nhlScorePlayer(g, p, ctx) {
   const b2bOpp = ctx.yesterday.has(opp.id);
   const tiredMe = b2bMe && !b2bOpp;
   const tiredOpp = b2bOpp && !b2bMe;
-  const total = parseFloat(g.odds?.total) || null;
+  const imp = ctx.implied[g.id];
+  const total = imp?.total || parseFloat(g.odds?.total) || null;
+  const teamGoals = imp ? imp[p.side] : null;
+  const tgBoost = teamGoals == null ? 0 : teamGoals >= 3.5 ? 0.06 : teamGoals >= 3.3 ? 0.03 : teamGoals < 2.7 ? -0.05 : 0;
 
   // Expected goals tonight: his shots (last 5 weighted) x his shooting %, nudged for the matchup.
   const shPct = Math.min(0.2, Math.max(0.05, sum(rows, (s) => s.goals || 0) / Math.max(1, sum(rows, (s) => s.shotsTotal || 0))));
@@ -76,13 +106,14 @@ async function nhlScorePlayer(g, p, ctx) {
     oppGa >= NHL_RULES.oppGa ? `${opp.abbr} allows ${oppGa.toFixed(1)}/g` : "",
     tiredOpp ? `${opp.abbr} tired (back-to-back), his team rested` : "",
     tiredMe ? "his team on a back-to-back" : "",
-    total ? `total ${total}` : "",
+    total ? `O/U ${total}${total >= 6.5 ? " 🔥 high total" : total <= 5.5 ? " (low total)" : ""}` : "",
+    teamGoals != null ? `${team.abbr} expected ${teamGoals.toFixed(1)} goals${teamGoals >= 3.3 ? " ⬆" : teamGoals < 2.7 ? " ⬇" : ""}` : "",
   ].filter(Boolean).join(" · ");
 
   const base = {
     player: p.name, playerId: p.id, team: team.abbr, opp: opp.abbr, gameId: g.id, date: g.date.toISOString(),
     away: g.away.abbr, home: g.home.abbr, league: state.league, side: "over", nhl: true, smart: true, on: true,
-    l5Rate: goals5 / 5, est: Math.round(lam * 100) / 100, signals, pp1, shots5,
+    l5Rate: goals5 / 5, est: Math.round(lam * 100) / 100, signals, pp1, shots5, teamGoals, tgBoost,
   };
   const out = [];
   const add = (kind, o) => {
@@ -94,7 +125,10 @@ async function nhlScorePlayer(g, p, ctx) {
 
   // Anytime goal: shots first, real minutes, scoring lately; D-men only on PP1 with 3+ shots.
   const fwdOk = isD ? pp1 && shots5 >= NHL_RULES.shots : toi5 >= NHL_RULES.fwdToi || pp1;
-  if (ags != null && fwdOk && shots5 >= NHL_RULES.shots && (goals5 >= 2 || shots5 >= NHL_RULES.strongShots)) {
+  // Team expected to score under 2.5: no goal picks; 2.5-2.69: only with elite shots, PP1 and a soft goalie/opponent.
+  const teamOk = teamGoals == null || teamGoals >= 2.7
+    || (teamGoals >= 2.5 && shots5 >= NHL_RULES.strongShots && pp1 && (oppGa >= NHL_RULES.oppGa || tiredOpp));
+  if (ags != null && teamOk && fwdOk && shots5 >= NHL_RULES.shots && (goals5 >= 2 || shots5 >= NHL_RULES.strongShots)) {
     const prob = 1 - Math.exp(-lam);
     add("ags", { odds: fmtOdds(ags), prob, statKey: "anytimeGoal", gradeKey: "goals", line: 0.5, yes: true, source: "FanDuel",
       l5: `${goals5}/5`, season: `${goalGames}/${rows.length}`, l5Hits: goals5, l5n: 5, allHits: goalGames, n: rows.length,
@@ -102,7 +136,7 @@ async function nhlScorePlayer(g, p, ctx) {
 
     // 2+ goals: every condition at once, or it stays an anytime goal.
     const two = ags <= NHL_RULES.twoGoalMaxAgs && goals5 >= 3 && shots5 >= NHL_RULES.twoGoalShots && pp1
-      && (oppGa >= NHL_RULES.twoGoalGa || tiredOpp) && (!total || total >= 6.5);
+      && (oppGa >= NHL_RULES.twoGoalGa || tiredOpp) && (!total || total >= 6.5) && teamGoals != null && teamGoals >= 3.3;
     if (two) {
       const pBook = (1 / decimal(ags)) / 1.07; // FanDuel's fair chance he scores
       const lb = -Math.log(1 - Math.min(0.9, pBook));
@@ -155,6 +189,8 @@ async function hockeyCandidates(progress) {
   const ga = Object.fromEntries(Object.entries(ranks).map(([id, r]) => [id, r.papg]));
   const gas = Object.values(ga).filter(Number.isFinite);
   const ctx = { ga, avgGa: gas.length ? gas.reduce((a, b) => a + b, 0) / gas.length : 3, yesterday: await playedYesterday() };
+  ctx.implied = {};
+  for (const g of games) ctx.implied[g.id] = await nhlImplied(g).catch(() => null);
   progress(`Loading rosters for ${games.length} games…`);
   const jobs = [];
   for (const g of games) {
@@ -177,7 +213,8 @@ async function hockeyCandidates(progress) {
 
 // Goals lead; safer legs score on hit rate.
 const NHL_BONUS = { ags: 0.25, two: -0.2, pt1: 0.05, pt2: 0, sog: 0 };
-const nhlScore = (c) => c.prob + c.value + NHL_BONUS[c.kind] + (c.strong ? 0.05 : 0);
+const nhlScore = (c) => c.prob + c.value + NHL_BONUS[c.kind] + (c.strong ? 0.05 : 0)
+  + (c.kind === "ags" || c.kind === "two" ? c.tgBoost || 0 : (c.tgBoost || 0) / 2);
 
 // Two legs from the same player only when they're different bets (never goal + point, goal + 2+ goals).
 function nhlPlayerOk(legs, c) {
@@ -261,11 +298,11 @@ function renderHockey(header, cands, mode) {
     const goals = cands.filter((c) => c.kind === "ags").slice(0, 15);
     const twos = cands.filter((c) => c.kind === "two");
     sheet.nhlTickets = [{ name: "Goal scorers", legs: goals.slice(0, 6), dec: goals.slice(0, 6).reduce((d, c) => d * c.dec, 1) }];
-    body = `<p class="note">Anytime goal picks: 3+ shots a game over his last 5 (3.5+ strong), real minutes or the top power play, and scoring lately. Ranked by his expected goals tonight vs FanDuel's price.</p>
+    body = `<p class="note">Anytime goal picks: 3+ shots a game over his last 5 (3.5+ strong), real minutes or the top power play, and scoring lately. Ranked by his expected goals tonight vs FanDuel's price, boosted when his team is expected to score 3.3+ (⬆) and marked down under 2.7 (⬇); teams expected under 2.5 are left out.</p>
       ${goals.length ? `<div class="auto"><div class="auto-head"><b>Top goal scorers</b></div>${goals.map(nhlLeg).join("")}
         <button class="btn primary" data-nhl-use="0">Add top 6 to slip</button></div>` : `<p class="status">No goal-scorer picks yet. FanDuel posts NHL props a few hours before puck drop.</p>`}
       <h3 class="pick-title">2+ goal spots</h3>
-      ${twos.length ? twos.map(nhlLeg).join("") : `<p class="note">No 2+ goal spot tonight. It needs all of these: FanDuel's anytime goal at +110 or shorter, a goal in 3 of his last 5, 4+ shots a game, the top power play, an opponent allowing 3.4+ goals a game (or on a back-to-back), and a 6.5+ total.</p>`}`;
+      ${twos.length ? twos.map(nhlLeg).join("") : `<p class="note">No 2+ goal spot tonight. It needs all of these: FanDuel's anytime goal at +110 or shorter, a goal in 3 of his last 5, 4+ shots a game, the top power play, an opponent allowing 3.4+ goals a game (or on a back-to-back), a 6.5+ total, and his team expected to score 3.3+ goals.</p>`}`;
   } else {
     const tickets = mode === "nhlmoon" ? nhlMoonshot(cands) : nhlSurvivor(cands);
     sheet.nhlTickets = tickets;

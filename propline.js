@@ -25,7 +25,7 @@ const PL_YES = {
   player_double_double: { key: "doubleDouble", statKey: "dd", line: 0.5, label: "Double-double", maxDec: 6 },
   player_goals: { key: "anytimeGoal", statKey: "goals", line: 0.5, label: "Anytime goal", maxDec: 8 },
 };
-const PL_MARKETS = { hockey: ["player_goals", "player_points", "player_assists", "player_shots_on_goal"],
+const PL_MARKETS = { hockey: ["player_goals", "player_points", "player_assists", "player_shots_on_goal", "h2h", "totals"],
   basketball: Object.keys(PL_STAT).filter((k) => !/pass|rush|recep|shots_on_goal/.test(k)).concat("player_double_double"),
   football: Object.keys(PL_STAT).filter((k) => /pass|rush|recep/.test(k)).concat("player_anytime_td", "player_2plus_td") };
 
@@ -58,10 +58,19 @@ function parsePropLine(data) {
   const list = Array.isArray(data) ? data : data?.data || [];
   return list.map((ev) => {
     const books = {};
+    const gameLines = {}; // book -> { ml: { team name: price }, total } (main lines; hockey uses these)
     for (const bk of ev.bookmakers || []) {
       const players = (books[bk.key] ||= {});
       for (const m of bk.markets || []) {
         if (m.period) continue; // full game only
+        if ((m.key === "h2h" || m.key === "totals") && m.line_type === "main") {
+          const gl = (gameLines[bk.key] ||= { ml: {} });
+          for (const o of m.outcomes || []) {
+            if (m.key === "h2h") gl.ml[o.name] = parseInt(o.price, 10);
+            else if (/^over$/i.test(o.name || "")) gl.total = parseFloat(o.point);
+          }
+          continue;
+        }
         const yes = PL_YES[m.key];
         const stat = PL_STAT[m.key];
         if (!yes && !stat) continue;
@@ -96,7 +105,7 @@ function parsePropLine(data) {
       const [line, v] = rungs.sort((a, b) => Math.abs(a[1].over + 115) - Math.abs(b[1].over + 115))[0];
       s.line = parseFloat(line); s.over = v.over; s.under = v.under ?? null;
     }
-    return { home: ev.home_team, away: ev.away_team, time: new Date(ev.commence_time), books };
+    return { home: ev.home_team, away: ev.away_team, time: new Date(ev.commence_time), books, gameLines };
   });
 }
 
