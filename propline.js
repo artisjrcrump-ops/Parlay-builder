@@ -63,11 +63,11 @@ function parsePropLine(data) {
       const players = (books[bk.key] ||= {});
       for (const m of bk.markets || []) {
         if (m.period) continue; // full game only
-        if ((m.key === "h2h" || m.key === "totals") && m.line_type === "main") {
+        if ((m.key === "h2h" || m.key === "totals") && m.line_type === "main" && !/ - /.test(m.description || "")) { // skip team totals
           const gl = (gameLines[bk.key] ||= { ml: {} });
           for (const o of m.outcomes || []) {
-            if (m.key === "h2h") gl.ml[o.name] = parseInt(o.price, 10);
-            else if (/^over$/i.test(o.name || "")) gl.total = parseFloat(o.point);
+            if (m.key === "h2h") gl.ml[o.name] ??= parseInt(o.price, 10);
+            else if (/^over$/i.test(o.name || "")) gl.total ??= parseFloat(o.point);
           }
           continue;
         }
