@@ -12,7 +12,7 @@ const XMAS_POOL = {}; // "league.yyyymmdd" -> picks, filled while the slate is s
 const xmasKey = (league = state.league, d = state.date) => `${league}.${ymd(d)}`;
 
 // Called from the scorers for each prop with a FanDuel ladder (autobuild.js, nhl.js).
-function xmasCollect({ g, p, team, opp, key, statKey, l, rows }) {
+function xmasCollect({ g, p, team, opp, key, statKey, l, rows, minAvgOver = 0 }) {
   if (!l || l.yes || p.injury || rows.length < 10 || g.state !== "pre") return;
   const last10 = rows.slice(0, 10);
   const ladder = altLadder({ rows, statKey, l, opp: opp.abbr, home: p.side === "home" });
@@ -21,6 +21,7 @@ function xmasCollect({ g, p, team, opp, key, statKey, l, rows }) {
     if (s.source === "estimated" || !s.dec || s.dec < XMAS.decMin || s.dec > XMAS.decMax) continue;
     const h10 = last10.filter((r) => (r.stats[statKey] || 0) >= s.thr).length;
     if (h10 < 9 || s.l5 < s.l5n || s.all / s.n < 0.85) continue;
+    if (minAvgOver && last10.reduce((t, r) => t + (r.stats[statKey] || 0), 0) / last10.length < s.thr + minAvgOver) continue;
     const score = h10 / 10 + 0.6 * (s.all / s.n) + 0.2 * (s.dec - 1);
     if (!best || score > best.score) best = { ...s, h10, score };
   }
