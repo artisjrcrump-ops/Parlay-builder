@@ -162,6 +162,10 @@ async function nhlScorePlayer(g, p, ctx) {
       l5Hits: hit5, l5n: 5, l10Hits: hit10, l10n: l10.length, allHits: rows.filter((r) => r.stats.points >= thr).length, n: rows.length });
   }
 
+  for (const key of ["shotsTotal", "points", "assists"]) {
+    if (lines[key]) xmasCollect({ g, p, team, opp, key, statKey: key, l: lines[key], rows });
+  }
+
   // Shots on goal: the highest rung (2+ to 5+) he cleared in 8 of 10 and 4 of 5, priced -500..-110.
   let best = null;
   for (const thr of [2, 3, 4, 5]) {

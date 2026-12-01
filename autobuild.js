@@ -197,6 +197,7 @@ async function scorePlayer(g, p, totalPct = 0.5, yourWay = false) {
       });
     }
     // Safe X+ rung for the ladder parlays (ladder.js): cleared in 8+ of the last 10.
+    xmasCollect({ g, p, team, opp, key, statKey, l, rows });
     const sr = l.yes ? null : safeRung({ rows, statKey, l, opp: opp.abbr, home: p.side === "home" });
     if (sr && !(mu?.tough && sr.l10 < sr.l10n)) {
       out.push({
@@ -280,6 +281,7 @@ async function scorePlayer(g, p, totalPct = 0.5, yourWay = false) {
 }
 
 async function buildCandidates(progress) {
+  XMAS_POOL[xmasKey()] = []; // Christmas Challenge picks fill in while this slate is scored (xmas.js)
   if (sportOf(state.league) === "hockey") return hockeyCandidates(progress); // nhl.js
   const games = state.games.filter((g) => g.state === "pre");
   if (!games.length) throw new Error("No upcoming games on this day.");
