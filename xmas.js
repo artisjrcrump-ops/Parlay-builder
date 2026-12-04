@@ -1,7 +1,7 @@
 // 🎄 Christmas Challenge: start with $50, win one bet a day at about -500 until Christmas
 // (25 straight wins from Dec 1 turns $50 into about $4,770). This tab shows the day's top 5
-// picks across every sport in the app (not 5 per sport): FanDuel-priced X+ rungs around -350 to
-// -700 that the player cleared in 9+ of his last 10, all of his last 5 and most of the season.
+// FanDuel alternate spreads across every sport in the app (not 5 per sport), and keeps a graded
+// record of every pick it has shown. (xmasCollect for player props is still filled but not shown.)
 // Tracker: tap a pick to bet it, then Won/Lost; a loss starts the run over at $50.
 // Shares globals from the other scripts (state, sheet, $, LEAGUES, ymd, leagueCandidates,
 // loadGameLog, altLadder, decimal, money, openSheet, PROP_LABEL, sportOf, PL_SPORT, plUrl, teamMatches,
@@ -133,7 +133,7 @@ async function xmasSpreads(key, progress) {
       out.push({
         id: `${g.id}|${team.abbr}|spread${pt}|xmas`, spread: true, player: team.name, team: team.abbr, opp: opp.abbr,
         gameId: g.id, date: g.date.toISOString(), away: g.away.abbr, home: g.home.abbr, league: key, sport: LEAGUES[key].label,
-        stat: `${pt} (alt spread)`, odds: best.price > 0 ? `+${best.price}` : `${best.price}`, dec: best.dec, source: "FanDuel alt",
+        point: best.point, stat: `${pt} (alt spread)`, odds: best.price > 0 ? `+${best.price}` : `${best.price}`, dec: best.dec, source: "FanDuel alt",
         h10: best.h10, h10n: best.h10n, l5: best.l5, l5n: 5, all: best.all, n: best.n, score: best.score, prob: best.prob,
         why: `FanDuel has them ${market >= 0 ? `-${market}` : `+${-market}`} · app's matchup says ${model >= 0 ? "win" : "lose"} by ${Math.abs(model).toFixed(1)} · ~${Math.round(best.prob * 100)}% to cover`,
       });
@@ -142,27 +142,75 @@ async function xmasSpreads(key, progress) {
   return out;
 }
 
-// Today's top 5 across every sport in the app (all leagues, whatever chips are on).
+// Today's top 5 alternate spreads across every sport in the app (all leagues, whatever chips are on).
+// Spreads only (Dec 4, Artis): the whole bank shouldn't ride on one player.
 async function xmasPicks(progress) {
-  const all = [];
-  for (const key of Object.keys(LEAGUES)) {
-    try {
-      progress(`Checking ${LEAGUES[key].label}…`);
-      await leagueCandidates(key, progress);
-      all.push(...(XMAS_POOL[xmasKey(key)] || []));
-    } catch { /* that sport isn't available today */ }
-  }
   const spreads = [];
   for (const key of Object.keys(LEAGUES)) spreads.push(...await xmasSpreads(key, progress).catch(() => []));
   const now = new Date();
-  const seen = new Set();
-  const picks = [...all, ...spreads].filter((c) => new Date(c.date) > now)
-    .sort((a, b) => b.score - a.score)
-    .filter((c) => !seen.has(c.gameId + c.player) && seen.add(c.gameId + c.player))
-    .slice(0, XMAS.top);
-  // Alt spreads also get their own short list, so the best ones always show.
-  picks.spreads = spreads.filter((c) => new Date(c.date) > now).sort((a, b) => b.score - a.score).slice(0, 3);
+  const picks = spreads.filter((c) => new Date(c.date) > now).sort((a, b) => b.score - a.score).slice(0, XMAS.top);
+  xmasTrackAdd(picks);
   return picks;
+}
+
+// --- Pick tracker: every pick the tab shows is saved and graded from ESPN finals ---
+// pb.xmasTrack: { id: { date, league, gameId, team, point, text, odds, prob, rank, result } }
+function xmasTrackLoad() {
+  try { return JSON.parse(localStorage.getItem("pb.xmasTrack")) || {}; } catch { return {}; }
+}
+function xmasTrackSave(t) {
+  try { localStorage.setItem("pb.xmasTrack", JSON.stringify(t)); } catch { /* storage blocked */ }
+}
+function xmasTrackAdd(picks) {
+  const t = xmasTrackLoad();
+  picks.forEach((c, i) => {
+    const old = t[c.id];
+    t[c.id] = { date: c.date, league: c.league, gameId: c.gameId, team: c.team, opp: c.opp, point: c.point,
+      text: xmasLegText(c), odds: c.odds, prob: c.prob, rank: Math.min(old?.rank ?? 9, i + 1), result: null };
+  });
+  xmasTrackSave(t);
+}
+// Grade finished games: margin + point > 0 covers, = 0 is a push.
+async function xmasTrackGrade() {
+  const t = xmasTrackLoad();
+  const open = Object.values(t).filter((x) => !x.result && Date.now() - new Date(x.date) > 2.5 * 3600 * 1000);
+  const games = {};
+  for (const x of open) {
+    const k = `${x.league}:${x.gameId}`;
+    games[k] ||= getJSON(`${SITE}${LEAGUES[x.league].path}/summary?event=${x.gameId}`).catch(() => null);
+    const sum = await games[k];
+    const comp = sum?.header?.competitions?.[0];
+    if (!comp?.status?.type?.completed) {
+      if (/postponed|canceled/i.test(comp?.status?.type?.name || "")) x.result = "void";
+      continue;
+    }
+    const sc = (c) => parseFloat(c?.score) || 0;
+    const me = comp.competitors.find((c) => c.team?.abbreviation === x.team);
+    const them = comp.competitors.find((c) => c !== me);
+    if (!me) continue;
+    const m = sc(me) - sc(them) + x.point;
+    x.final = `${me.team.abbreviation} ${sc(me)}-${sc(them)}`;
+    x.result = m > 0 ? "won" : m < 0 ? "lost" : "push";
+  }
+  xmasTrackSave(t);
+  return t;
+}
+function xmasTrackHtml(t) {
+  const rows = Object.values(t).sort((a, b) => new Date(b.date) - new Date(a.date));
+  if (!rows.length) return "";
+  const rec = (list) => {
+    const w = list.filter((x) => x.result === "won").length;
+    const l = list.filter((x) => x.result === "lost").length;
+    return `${w}-${l}${w + l ? ` (${Math.round((100 * w) / (w + l))}%)` : ""}`;
+  };
+  const graded = rows.filter((x) => x.result === "won" || x.result === "lost");
+  const byLeague = [...new Set(graded.map((x) => x.league))].map((k) => `${LEAGUES[k]?.label || k} ${rec(graded.filter((x) => x.league === k))}`).join(" · ");
+  const icon = { won: "✅", lost: "❌", push: "➖", void: "🚫" };
+  return `<h3 class="pick-title">Pick record</h3>
+    <p class="note">Every pick this tab has shown, graded from final scores. At about -500 a pick needs to win about 83% to break even.</p>
+    <div class="auto-head"><b>All picks ${rec(graded)}</b><span class="muted">#1 pick ${rec(graded.filter((x) => x.rank === 1))}</span></div>
+    ${byLeague ? `<small class="auto-why">${byLeague}</small>` : ""}
+    ${rows.slice(0, 40).map((x) => `<div class="alt-leg">${icon[x.result] || "⏳"} ${ymd(new Date(x.date)).slice(4, 6)}/${ymd(new Date(x.date)).slice(6)} · ${x.text} ${x.odds}${x.rank === 1 ? " · #1" : ""} <span class="muted">${x.final || ""}</span></div>`).join("")}`;
 }
 
 function xmasLegText(c) {
@@ -186,15 +234,13 @@ function renderXmas(picks) {
     <div class="auto">
       <div class="auto-head"><b>Bank ${money(run.bank)}</b><span class="muted">${wins} win${wins === 1 ? "" : "s"} in a row · ${left} day${left === 1 ? "" : "s"} to Christmas</span></div>
       <small class="auto-why">Win every day at about -500 (each win is x1.2): ${money(run.bank)} → about ${money(goal)} on Christmas. One loss and it starts over at ${money(XMAS.start)}. Winning 25 straight at about 80% each is roughly 1 in 265, so only play money you're OK losing.</small>
-      ${p ? `<div class="auto-leg"><div><b>Today: ${p.text}</b> <span class="leg-odds">${p.odds}</span><br><small>${money(run.bank)} → ${money(run.bank * decimal(p.odds))} if it hits</small></div></div>
+      ${p ? `<div class="auto-leg"><div><b>Today: ${p.text}</b> <span class="leg-odds">${p.odds}</span><br><small>${money(run.bank)} → ${money(run.bank * decimal(p.odds))} if it hits${(() => { const g = xmasTrackLoad()[p.id]; return g?.result ? ` · final: ${g.final || ""} ${{ won: "✅ covered", lost: "❌ didn't cover", push: "➖ push", void: "🚫 off" }[g.result]}` : ""; })()}</small></div></div>
         <div class="settings-actions"><button class="btn primary" data-xmas-result="won">✅ Won</button><button class="btn" data-xmas-result="lost">❌ Lost</button><button class="btn" data-xmas-result="cancel">Change pick</button></div>` : ""}
     </div>
-    ${p ? "" : `<h3 class="pick-title">Today's top ${XMAS.top} (all sports)</h3>
-      <p class="note">FanDuel alt lines around -350 to -700: player X+ lines he cleared in 9+ of his last 10 games, all of his last 5 and 85%+ of the season, and alternate spreads that the matchup and the team's results back up. Pick one and bet your whole bank on it.</p>
-      ${picks?.length ? picks.map(pick).join("") : `<p class="status">No picks safe enough yet today. Props post a few hours before games; check back closer to tip-off.</p>`}
-      ${picks?.spreads?.length ? `<h3 class="pick-title">Best alternate spreads</h3>
-        <p class="note">FanDuel alt spreads around -500, checked against FanDuel's main spread, the app's matchup numbers (points scored and allowed, home court) and how often the team would have covered this number.</p>
-        ${picks.spreads.map((c) => pick(c, `s${picks.spreads.indexOf(c)}`)).join("")}` : ""}`}
+    ${p ? "" : `<h3 class="pick-title">Today's top ${XMAS.top} alt spreads (all sports)</h3>
+      <p class="note">FanDuel alt spreads around -350 to -700, checked against FanDuel's main spread, the app's matchup numbers (points scored and allowed, home court) and how often the team would have covered this number. Pick one and bet your whole bank on it.</p>
+      ${picks?.length ? picks.map(pick).join("") : `<p class="status">No spreads safe enough yet today. Check back closer to game time.</p>`}`}
+    ${xmasTrackHtml(xmasTrackLoad())}
     ${run.log.length ? `<h3 class="pick-title">Run so far</h3>${run.log.slice().reverse().map((x) => `<div class="alt-leg">${{ won: "✅", lost: "❌", reset: "🔄" }[x.result]} ${x.date} · ${x.text} ${x.odds} <span class="muted">→ ${money(x.bank)}</span></div>`).join("")}` : ""}
     <div class="settings-actions"><button class="btn" data-xmas-reset>Start over at ${money(XMAS.start)}</button></div>`;
   sheet.xmasPicks = picks;
@@ -207,9 +253,10 @@ async function openXmas() {
   $("sheet-title").textContent = "🎄 Christmas Challenge";
   openSheet();
   const run = xmasLoad();
+  await xmasTrackGrade().catch(() => null);
   if (run?.pending) return renderXmas(sheet.xmasPicks || []);
   const status = (msg) => { $("sheet-body").innerHTML = `<p class="status">${msg}</p>`; };
-  status("Finding today's safest picks in every sport…");
+  status("Finding today's safest alt spreads in every sport…");
   const picks = await xmasPicks(status).catch(() => []);
   if ($("sheet-title").textContent === "🎄 Christmas Challenge") renderXmas(picks);
 }
@@ -222,7 +269,7 @@ $("sheet-body").addEventListener("click", (e) => {
   const run = xmasLoad() || xmasNew();
   if (t.dataset.xmasBet != null) {
     const i = t.dataset.xmasBet;
-    const c = i.startsWith("s") ? sheet.xmasPicks?.spreads?.[+i.slice(1)] : sheet.xmasPicks?.[+i];
+    const c = sheet.xmasPicks?.[+i];
     if (!c) return;
     run.pending = { text: xmasLegText(c), odds: c.odds, date: ymd(new Date(c.date)), id: c.id };
   } else if (t.dataset.xmasResult) {
