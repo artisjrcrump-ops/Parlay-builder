@@ -59,7 +59,11 @@ function xmasDaysLeft() {
 const XMAS_SPREAD = {
   home: { nba: 2.5, ncaab: 3, nfl: 1.5, ncaaf: 2.5, nhl: 0.2 },
   sd: { nba: 12, ncaab: 11, nfl: 13.5, ncaaf: 15.5, nhl: 2.2 },
-  minProb: 0.85,
+  // Dec 5: 85% and "beats FanDuel's price" left most days empty, because the app's cover chance
+  // mostly agrees with FanDuel's price. Now: 80%+, no more than 2 points worse than the price,
+  // and the team's own cover history (8/10, 4/5, 75% season) does the heavy lifting.
+  minProb: 0.8,
+  slack: 0.02,
 };
 const xmasSched = {};
 
@@ -122,7 +126,7 @@ async function xmasSpreads(key, progress) {
         const h10 = last10.filter((x) => x.margin + point > 0).length;
         const l5 = hist.slice(0, 5).filter((x) => x.margin + point > 0).length;
         const all = hist.filter((x) => x.margin + point > 0).length;
-        if (prob < XMAS_SPREAD.minProb || prob < 1 / dec || h10 < Math.ceil(last10.length * 0.8) || l5 < 4 || all / hist.length < 0.75) continue;
+        if (prob < XMAS_SPREAD.minProb || prob < 1 / dec - XMAS_SPREAD.slack || h10 < Math.ceil(last10.length * 0.8) || l5 < 4 || all / hist.length < 0.75) continue;
         const score = 0.5 * (h10 / last10.length) + 0.5 * prob + 0.6 * (all / hist.length) + 0.2 * (dec - 1);
         if (!best || score > best.score) {
           best = { point, price, dec, prob, h10, h10n: last10.length, l5, all, n: hist.length, score };
