@@ -135,7 +135,7 @@ async function openCheats() {
   $("sheet-title").textContent = "📋 Cheatsheets";
   sheet.reopen = openCheats;
   openSheet();
-  const status = (msg) => { $("sheet-body").innerHTML = `${sportChips()}<p class="status">${msg}</p>`; };
+  const status = chipStatus;
   try {
     const r = await sportsCandidates(status);
     if (!r) return;

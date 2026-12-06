@@ -532,7 +532,7 @@ async function openAutoParlays() {
   $("sheet-back").hidden = true;
   $("sheet-title").textContent = "⚡ Auto parlays";
   openSheet();
-  const status = (msg) => { $("sheet-body").innerHTML = `${sportChips()}<p class="status">${msg}</p>`; };
+  const status = chipStatus;
   status("Finding picks…");
   // Every sport that's on, scored once per day (10 min); switching prop types reuses it.
   const r = await sportsCandidates(status);

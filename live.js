@@ -214,14 +214,17 @@ async function openLive() {
   $("sheet-back").hidden = true;
   $("sheet-title").textContent = "⏱ 2nd-half parlays";
   openSheet();
-  const status = (msg) => { $("sheet-body").innerHTML = `${sportChips()}<p class="status">${msg}</p>`; };
-  status("Reading live games…");
   const token = (sheet.liveToken = (sheet.liveToken || 0) + 1);
+  const status = (msg) => { if (token === sheet.liveToken) chipStatus(msg); };
+  status("Reading live games…");
+  if (!sportsOn().some((k) => GAME_CLOCK[k])) {
+    return status("2nd-half picks are for basketball and football. Tap NBA, NCAAB, NFL, NCAAF or All above.");
+  }
   const games = [];
   const failed = [];
   for (const key of sportsOn().filter((k) => GAME_CLOCK[k])) { // no live hockey projections yet
     try {
-      games.push(...await liveLeague(key, status));
+      games.push(...await withLeagueLock(() => liveLeague(key, status)));
     } catch {
       failed.push(LEAGUES[key].label);
     }

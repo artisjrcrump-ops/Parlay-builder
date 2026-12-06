@@ -12,10 +12,43 @@ function sportsOn() {
   return keys.length ? keys : Object.keys(LEAGUES);
 }
 
+// Tapping a sport switches to just that sport; "All" turns every sport on.
 function sportChips() {
   const on = sportsOn();
-  return `<div class="chips">${Object.entries(LEAGUES).map(([k, lg]) =>
-    `<button class="chip ${on.includes(k) ? "on" : ""}" data-sport="${k}">${lg.label}</button>`).join("")}</div>${typeof oddsErrorNote === "function" ? oddsErrorNote() : ""}`;
+  const all = on.length === Object.keys(LEAGUES).length;
+  return `<div class="chips"><button type="button" class="chip ${all ? "on" : ""}" data-sport="all">All</button>${Object.entries(LEAGUES).map(([k, lg]) =>
+    `<button type="button" class="chip ${!all && on.includes(k) ? "on" : ""}" data-sport="${k}">${lg.label}</button>`).join("")}</div>${typeof oddsErrorNote === "function" ? oddsErrorNote() : ""}`;
+}
+
+// Loading messages under the chips. Only the message text changes, so the chips stay the same
+// buttons while a sport loads (re-drawing them every message made taps on iPhone get lost).
+function chipStatus(msg) {
+  const body = $("sheet-body");
+  const st = body.querySelector(":scope > p.status");
+  if (body.querySelector(":scope > .chips") && st && body.children.length <= 3) {
+    st.textContent = msg;
+    markChips();
+    return;
+  }
+  body.innerHTML = `${sportChips()}<p class="status">${msg}</p>`;
+}
+
+// Light up the chips for the sports that are on, without re-drawing them.
+function markChips() {
+  const on = sportsOn();
+  const all = on.length === Object.keys(LEAGUES).length;
+  document.querySelectorAll("#sheet-body [data-sport]").forEach((c) => {
+    c.classList.toggle("on", c.dataset.sport === "all" ? all : !all && on.includes(c.dataset.sport));
+  });
+}
+
+// The scorers read state.league/state.games, so only one sport is swapped in at a time,
+// even when a new run starts (a chip tap) before the old one finished.
+let leagueLock = Promise.resolve();
+function withLeagueLock(fn) {
+  const run = leagueLock.then(fn, fn);
+  leagueLock = run.catch(() => {});
+  return run;
 }
 
 // Score one league's slate for the board's day. The scoring code reads state.league and
@@ -26,6 +59,9 @@ async function leagueCandidates(key, progress) {
   sheet.sportCache ||= {};
   const hit = sheet.sportCache[cacheKey];
   if (hit && Date.now() - hit.at < SPORTS_TTL) return hit;
+  return withLeagueLock(async () => {
+  const again = sheet.sportCache[cacheKey];
+  if (again && Date.now() - again.at < SPORTS_TTL) return again;
   const keep = { league: state.league, games: state.games };
   try {
     state.league = key;
@@ -44,6 +80,7 @@ async function leagueCandidates(key, progress) {
     state.league = keep.league;
     state.games = keep.games;
   }
+  });
 }
 
 // Every sport that's on, one after another (they share state.league while scoring).
@@ -53,9 +90,10 @@ async function sportsCandidates(progress) {
   let all = [];
   let games = 0;
   const failed = [];
+  const say = (msg) => { if (token === sheet.sportsToken) progress(msg); }; // an old run stays quiet
   for (const key of sportsOn()) {
     try {
-      const r = await leagueCandidates(key, progress);
+      const r = await leagueCandidates(key, say);
       all = all.concat(r.cands);
       games += r.pre;
     } catch {
@@ -69,9 +107,10 @@ async function sportsCandidates(progress) {
 $("sheet-body").addEventListener("click", (e) => {
   const chip = e.target.closest("[data-sport]");
   if (!chip) return;
-  const on = new Set(sportsOn());
-  on.has(chip.dataset.sport) ? on.delete(chip.dataset.sport) : on.add(chip.dataset.sport);
-  if (!on.size) return; // keep at least one sport
-  savePref("sports", [...on].join(","));
+  const k = chip.dataset.sport;
+  savePref("sports", k === "all" ? Object.keys(LEAGUES).join(",") : k);
+  sheet.sportsToken = (sheet.sportsToken || 0) + 1; // stop the run that was loading
+  sheet.liveToken = (sheet.liveToken || 0) + 1;
+  markChips(); // show the switch right away
   sheet.reopen?.();
 });
