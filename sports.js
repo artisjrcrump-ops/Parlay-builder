@@ -73,7 +73,8 @@ async function leagueCandidates(key, progress) {
     state.games = (board.events || []).map((ev) => parseGame(ev, ranks));
     const pre = state.games.filter((g) => g.state === "pre").length;
     const cands = pre ? await buildCandidates((msg) => progress(`${lg.label}: ${msg}`)) : [];
-    cands.forEach((c) => { c.sport = lg.label; });
+    const names = Object.fromEntries(state.games.map((g) => [g.id, `${g.away.full || g.away.name} @ ${g.home.full || g.home.name}`]));
+    cands.forEach((c) => { c.sport = lg.label; c.gameName = names[c.gameId] || ""; });
     sheet.sportCache[cacheKey] = { at: Date.now(), pre, cands };
     return sheet.sportCache[cacheKey];
   } finally {
