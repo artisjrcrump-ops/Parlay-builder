@@ -154,6 +154,7 @@ function parseGame(ev, ranks) {
       score: c.score,
       rank: c.curatedRank?.current && c.curatedRank.current < 99 ? c.curatedRank.current : null,
       off: r.off, def: r.def, n: r.n,
+      goalie: state.league === "nhl" && typeof probableGoalie === "function" ? probableGoalie(c) : null,
     };
   };
   const st = comp.status.type;
@@ -162,6 +163,7 @@ function parseGame(ev, ranks) {
   if (wx) GAME_WX[ev.id] = wx;
   return {
     id: ev.id,
+    lg: state.league,
     wx,
     date: new Date(ev.date),
     away: side("away"),
@@ -211,6 +213,7 @@ function gameCard(g) {
       ${teamRow(g.home, g)}
       ${oddsRow(g.odds)}
       ${g.wx ? `<div class="wx">${g.wx}</div>` : ""}
+      ${g.lg === "nhl" && g.state === "pre" ? `<div class="wx goalie-line" id="gw-${g.id}">🥅 ${[g.away, g.home].map((t) => `${t.abbr} ${t.goalie ? t.goalie.short + (t.goalie.confirmed ? " ✓" : "") : "goalie TBD"}`).join(" · ")}</div>` : ""}
     </article>`;
 }
 
@@ -231,6 +234,7 @@ function renderBoard(games) {
   $("games").innerHTML = (degen ? `<p class="note degen-note">🎲 Degen · ${degenPick()}: ${active.length ? `${active.length} game${active.length === 1 ? "" : "s"} with ${degenPick()}'s teams left` : `no ${degenPick()} teams play on this day`}${shown.length < games.length ? ` (${games.length - shown.length} other games hidden)` : ""}. Only ${degenPick()}'s players count.</p>` : "")
     + active.map(gameCard).join("")
     + (done.length ? `<details class="finals" ${active.length ? "" : "open"}><summary>Final scores (${done.length})</summary>${done.map(finalRow).join("")}</details>` : "");
+  if (typeof goalieBadges === "function") goalieBadges(active).catch(() => null);
 }
 
 function sortGames(games) {
