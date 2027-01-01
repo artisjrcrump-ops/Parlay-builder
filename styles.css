@@ -562,3 +562,7 @@ body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 .drop-zone.over { border-color: var(--good); }
 .drop-zone p { margin: 0 0 8px; }
 .sheet-body h3 { margin: 14px 0 4px; font-size: 15px; }
+
+/* 🥅 Backup goalie watch */
+.goalie-line .goalie-bad { color: var(--bad); }
+.goalie-alert { font-size: 13px; }

@@ -66,6 +66,7 @@ const XMAS_SPREAD = {
   slack: 0.02,
 };
 const xmasSched = {};
+const xmasGoalies = { html: "", pending: "" };
 
 // Team's finished games this season, newest first: [{ margin, opp, date }]
 async function xmasMargins(key, teamId) {
@@ -94,6 +95,14 @@ async function xmasSpreads(key, progress) {
   const games = (board.events || []).map((ev) => parseGame(ev, ranks)).filter((g) => g.state === "pre");
   state.league = keep;
   if (!games.length) return [];
+  // NHL: who's in net. A team with its backup goalie in is never picked (Dec 18 loss).
+  const watch = {};
+  if (key === "nhl") {
+    progress("Checking NHL starting goalies…");
+    const yesterday = await playedYesterday().catch(() => null);
+    for (const g of games) watch[g.id] = await goalieWatch(g, yesterday).catch(() => null);
+    xmasGoalies.html = goalieAlertHtml(games, watch);
+  }
   const data = await fetch(`${plUrl()}/v1/sports/${sport}/odds?markets=spreads&bookmakers=fanduel`).then((r) => (r.ok ? r.json() : [])).catch(() => []);
   const out = [];
   for (const ev of Array.isArray(data) ? data : []) {
@@ -107,6 +116,13 @@ async function xmasSpreads(key, progress) {
       const mine = rungs.filter((o) => teamMatches(o.name, team));
       const main = mine.find((o) => o.main);
       if (!main) continue;
+      const gw = watch[g.id];
+      if (goalieWarn(gw?.[side])) continue;
+      const oppSide = side === "home" ? "away" : "home";
+      const goalieWhy = !gw ? "" : [
+        goalieWarn(gw[oppSide]) ? `🥅 ${opp.abbr} ${gw[oppSide].backup ? `starting backup ${gw[oppSide].name}` : "likely in a backup (back-to-back)"}` : "",
+        gw[side].confirmed ? `${team.abbr} goalie ${gw[side].name} confirmed` : `⚠️ ${team.abbr} goalie not confirmed yet${gw[side].name ? ` (${gw[side].name} expected)` : ""}: check before betting`,
+      ].filter(Boolean).join(" · ");
       // Expected margin for this team: 70% FanDuel's main spread, 30% the app's matchup numbers.
       const market = -parseFloat(main.point);
       const T = ranks[team.id];
@@ -139,7 +155,7 @@ async function xmasSpreads(key, progress) {
         gameId: g.id, date: g.date.toISOString(), away: g.away.abbr, home: g.home.abbr, league: key, sport: LEAGUES[key].label,
         point: best.point, stat: `${pt} (alt spread)`, odds: best.price > 0 ? `+${best.price}` : `${best.price}`, dec: best.dec, source: "FanDuel alt",
         h10: best.h10, h10n: best.h10n, l5: best.l5, l5n: 5, all: best.all, n: best.n, score: best.score, prob: best.prob,
-        why: `FanDuel has them ${market >= 0 ? `-${market}` : `+${-market}`} · app's matchup says ${model >= 0 ? "win" : "lose"} by ${Math.abs(model).toFixed(1)} · ~${Math.round(best.prob * 100)}% to cover`,
+        why: `FanDuel has them ${market >= 0 ? `-${market}` : `+${-market}`} · app's matchup says ${model >= 0 ? "win" : "lose"} by ${Math.abs(model).toFixed(1)} · ~${Math.round(best.prob * 100)}% to cover${goalieWhy ? `<br>${goalieWhy}` : ""}`,
       });
     }
   }
@@ -238,16 +254,36 @@ function renderXmas(picks) {
     <div class="auto">
       <div class="auto-head"><b>Bank ${money(run.bank)}</b><span class="muted">${wins} win${wins === 1 ? "" : "s"} in a row · ${left} day${left === 1 ? "" : "s"} to Christmas</span></div>
       <small class="auto-why">Win every day at about -500 (each win is x1.2): ${money(run.bank)} → about ${money(goal)} on Christmas. One loss and it starts over at ${money(XMAS.start)}. Winning 25 straight at about 80% each is roughly 1 in 265, so only play money you're OK losing.</small>
+      ${p && xmasGoalies.pending ? `<div class="inj-banner goalie-alert">${xmasGoalies.pending}</div>` : ""}
       ${p ? `<div class="auto-leg"><div><b>Today: ${p.text}</b> <span class="leg-odds">${p.odds}</span><br><small>${money(run.bank)} → ${money(run.bank * decimal(p.odds))} if it hits${(() => { const g = xmasTrackLoad()[p.id]; return g?.result ? ` · final: ${g.final || ""} ${{ won: "✅ covered", lost: "❌ didn't cover", push: "➖ push", void: "🚫 off" }[g.result]}` : ""; })()}</small></div></div>
         <div class="settings-actions"><button class="btn primary" data-xmas-result="won">✅ Won</button><button class="btn" data-xmas-result="lost">❌ Lost</button><button class="btn" data-xmas-result="cancel">Change pick</button></div>` : ""}
     </div>
-    ${p ? "" : `<h3 class="pick-title">Today's top ${XMAS.top} alt spreads (all sports)</h3>
+    ${p ? "" : `${xmasGoalies.html}<h3 class="pick-title">Today's top ${XMAS.top} alt spreads (all sports)</h3>
       <p class="note">FanDuel alt spreads around -350 to -700, checked against FanDuel's main spread, the app's matchup numbers (points scored and allowed, home court) and how often the team would have covered this number. Pick one and bet your whole bank on it.</p>
       ${picks?.length ? picks.map(pick).join("") : `<p class="status">No spreads safe enough yet today. Check back closer to game time.</p>`}`}
     ${xmasTrackHtml(xmasTrackLoad())}
     ${run.log.length ? `<h3 class="pick-title">Run so far</h3>${run.log.slice().reverse().map((x) => `<div class="alt-leg">${{ won: "✅", lost: "❌", reset: "🔄" }[x.result]} ${x.date} · ${x.text} ${x.odds} <span class="muted">→ ${money(x.bank)}</span></div>`).join("")}` : ""}
     <div class="settings-actions"><button class="btn" data-xmas-reset>Start over at ${money(XMAS.start)}</button></div>`;
   sheet.xmasPicks = picks;
+}
+
+// Today's bet already placed on an NHL team: warn if that team's backup goalie is now in.
+async function xmasPendingGoalie(p) {
+  if (p.league !== "nhl" || !p.gameId) return "";
+  const board = await getJSON(`${SITE}hockey/nhl/scoreboard?dates=${p.date.replace(/-/g, "")}`).catch(() => ({ events: [] }));
+  const ev = (board.events || []).find((e) => e.id === p.gameId);
+  if (!ev) return "";
+  const keep = state.league;
+  state.league = "nhl";
+  const g = parseGame(ev, state.ranks.nhl || {});
+  state.league = keep;
+  if (g.state !== "pre") return "";
+  const w = await goalieWatch(g, await playedYesterday().catch(() => null));
+  const side = g.home.abbr === p.team ? "home" : g.away.abbr === p.team ? "away" : null;
+  if (!side) return "";
+  const me = w[side];
+  if (goalieWarn(me)) return `🥅 <b>${me.note}</b>. Your pick is on ${p.team}: tap Change pick before puck drop.`;
+  return me.confirmed ? "" : `🥅 ${p.team} goalie not confirmed yet${me.name ? ` (${me.name} expected)` : ""}. Check again before puck drop.`;
 }
 
 async function openXmas() {
@@ -258,7 +294,11 @@ async function openXmas() {
   openSheet();
   const run = xmasLoad();
   await xmasTrackGrade().catch(() => null);
-  if (run?.pending) return renderXmas(sheet.xmasPicks || []);
+  if (run?.pending) {
+    xmasGoalies.pending = await xmasPendingGoalie(run.pending).catch(() => "");
+    return renderXmas(sheet.xmasPicks || []);
+  }
+  xmasGoalies.html = "";
   const status = (msg) => { $("sheet-body").innerHTML = `<p class="status">${msg}</p>`; };
   status("Finding today's safest alt spreads in every sport…");
   const picks = await xmasPicks(status).catch(() => []);
@@ -275,7 +315,7 @@ $("sheet-body").addEventListener("click", (e) => {
     const i = t.dataset.xmasBet;
     const c = sheet.xmasPicks?.[+i];
     if (!c) return;
-    run.pending = { text: xmasLegText(c), odds: c.odds, date: ymd(new Date(c.date)), id: c.id };
+    run.pending = { text: xmasLegText(c), odds: c.odds, date: ymd(new Date(c.date)), id: c.id, league: c.league, gameId: c.gameId, team: c.team };
   } else if (t.dataset.xmasResult) {
     const r = t.dataset.xmasResult;
     const p = run.pending;
