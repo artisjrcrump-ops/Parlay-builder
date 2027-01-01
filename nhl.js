@@ -61,6 +61,8 @@ async function playedYesterday() {
 // Every NHL leg worth a look for one player.
 async function nhlScorePlayer(g, p, ctx) {
   if (/out|injured reserve|ir\b/i.test(p.injury || "")) return [];
+  // His own team has its backup in net: Artis doesn't bet that team at all (Dec 18).
+  if (goalieWarn(ctx.goalies?.[g.id]?.[p.side])) return [];
   const lines = await getPlayerLines(g, p.name, p.id).catch(() => null);
   const ags = lines?.anytimeGoal?.over;
   // Only real scorers: FanDuel prices his goal at +320 or shorter, or he has a points line.
@@ -88,7 +90,10 @@ async function nhlScorePlayer(g, p, ctx) {
   const imp = ctx.implied[g.id];
   const total = imp?.total || parseFloat(g.odds?.total) || null;
   const teamGoals = imp ? imp[p.side] : null;
-  const tgBoost = teamGoals == null ? 0 : teamGoals >= 3.5 ? 0.06 : teamGoals >= 3.3 ? 0.03 : teamGoals < 2.7 ? -0.05 : 0;
+  // Backup goalie in the other net: his team is the one to bet (Artis, Dec 18).
+  const oppG = ctx.goalies?.[g.id]?.[p.side === "home" ? "away" : "home"];
+  const vsBackup = !!(oppG && (oppG.backup || oppG.likely));
+  const tgBoost = (teamGoals == null ? 0 : teamGoals >= 3.5 ? 0.06 : teamGoals >= 3.3 ? 0.03 : teamGoals < 2.7 ? -0.05 : 0) + (vsBackup ? 0.05 : 0);
 
   // Expected goals tonight: his shots (last 5 weighted) x his shooting %, nudged for the matchup.
   const shPct = Math.min(0.2, Math.max(0.05, sum(rows, (s) => s.goals || 0) / Math.max(1, sum(rows, (s) => s.shotsTotal || 0))));
@@ -97,6 +102,7 @@ async function nhlScorePlayer(g, p, ctx) {
   if (tiredOpp) lam *= 1.05;
   if (tiredMe) lam *= 0.95;
   if (total) lam *= Math.min(1.08, Math.max(0.94, total / 6.2));
+  if (vsBackup) lam *= GOALIE_RULES.boost;
 
   const signals = [
     `${shots5.toFixed(1)} shots/g last 5`,
@@ -107,6 +113,7 @@ async function nhlScorePlayer(g, p, ctx) {
     tiredOpp ? `${opp.abbr} tired (back-to-back), his team rested` : "",
     tiredMe ? "his team on a back-to-back" : "",
     total ? `O/U ${total}${total >= 6.5 ? " 🔥 high total" : total <= 5.5 ? " (low total)" : ""}` : "",
+    vsBackup ? `🥅 vs ${oppG.backup ? `backup ${oppG.name}${oppG.svPct != null ? ` (${svFmt(oppG.svPct)})` : ""}` : "likely backup (back-to-back)"}` : "",
     teamGoals != null ? `${team.abbr} expected ${teamGoals.toFixed(1)} goals${teamGoals >= 3.3 ? " ⬆" : teamGoals < 2.7 ? " ⬇" : ""}` : "",
   ].filter(Boolean).join(" · ");
 
@@ -127,7 +134,7 @@ async function nhlScorePlayer(g, p, ctx) {
   const fwdOk = isD ? pp1 && shots5 >= NHL_RULES.shots : toi5 >= NHL_RULES.fwdToi || pp1;
   // Team expected to score under 2.5: no goal picks; 2.5-2.69: only with elite shots, PP1 and a soft goalie/opponent.
   const teamOk = teamGoals == null || teamGoals >= 2.7
-    || (teamGoals >= 2.5 && shots5 >= NHL_RULES.strongShots && pp1 && (oppGa >= NHL_RULES.oppGa || tiredOpp));
+    || (teamGoals >= 2.5 && shots5 >= NHL_RULES.strongShots && pp1 && (oppGa >= NHL_RULES.oppGa || tiredOpp || vsBackup));
   if (ags != null && teamOk && fwdOk && shots5 >= NHL_RULES.shots && (goals5 >= 2 || shots5 >= NHL_RULES.strongShots)) {
     const prob = 1 - Math.exp(-lam);
     add("ags", { odds: fmtOdds(ags), prob, statKey: "anytimeGoal", gradeKey: "goals", line: 0.5, yes: true, source: "FanDuel",
@@ -136,7 +143,7 @@ async function nhlScorePlayer(g, p, ctx) {
 
     // 2+ goals: every condition at once, or it stays an anytime goal.
     const two = ags <= NHL_RULES.twoGoalMaxAgs && goals5 >= 3 && shots5 >= NHL_RULES.twoGoalShots && pp1
-      && (oppGa >= NHL_RULES.twoGoalGa || tiredOpp) && (!total || total >= 6.5) && teamGoals != null && teamGoals >= 3.3;
+      && (oppGa >= NHL_RULES.twoGoalGa || tiredOpp || vsBackup) && (!total || total >= 6.5) && teamGoals != null && teamGoals >= 3.3;
     if (two) {
       const pBook = (1 / decimal(ags)) / 1.07; // FanDuel's fair chance he scores
       const lb = -Math.log(1 - Math.min(0.9, pBook));
@@ -199,6 +206,10 @@ async function hockeyCandidates(progress) {
   const ctx = { ga, avgGa: gas.length ? gas.reduce((a, b) => a + b, 0) / gas.length : 3, yesterday: await playedYesterday() };
   ctx.implied = {};
   for (const g of games) ctx.implied[g.id] = await nhlImplied(g).catch(() => null);
+  progress("Checking starting goalies…");
+  ctx.goalies = {};
+  for (const g of games) ctx.goalies[g.id] = await goalieWatch(g, ctx.yesterday).catch(() => null);
+  sheet.nhlGoalies = { games, watch: ctx.goalies };
   progress(`Loading rosters for ${games.length} games…`);
   const jobs = [];
   for (const g of games) {
@@ -320,7 +331,8 @@ function renderHockey(header, cands, mode) {
       Never the same player's goal and point on one ticket. Same-game legs get repriced by FanDuel; ~ = estimated price.</p>
       ${tickets.length ? tickets.map(ticketHtml).join("") : `<p class="status">Not enough NHL picks on this slate yet. FanDuel posts props a few hours before puck drop.</p>`}`;
   }
-  $("sheet-body").innerHTML = `${header}${body}`;
+  const gw = sheet.nhlGoalies;
+  $("sheet-body").innerHTML = `${header}${gw ? goalieAlertHtml(gw.games, gw.watch) : ""}${body}`;
 }
 
 $("sheet-body").addEventListener("click", (e) => {
