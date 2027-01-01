@@ -147,7 +147,7 @@ function stakeLabel() {
   return money(slip.stake);
 }
 
-// Receiving props only for real pass-catchers: 3+ catches in a normal game (median of his last 10),
+// Receiving props only for real pass-catchers: more than 3 catches in a normal game (median of his last 10),
 // so a guy who catches 1-2 balls doesn't sneak in on an "Over 0.5 Rec" or "Over 3.5 Rec Yds" line.
 const MIN_CATCHES = 3;
 const CATCH_PROPS = new Set(["receptions", "receivingYards", "longReception"]);
@@ -156,7 +156,7 @@ function isPassCatcher(rows) {
   if (!recs.length) return false;
   const m = recs.length >> 1;
   const median = recs.length % 2 ? recs[m] : (recs[m - 1] + recs[m]) / 2;
-  return median >= MIN_CATCHES;
+  return median > MIN_CATCHES;
 }
 
 // Every qualifying Over/Under leg for one player in one game, scored.
