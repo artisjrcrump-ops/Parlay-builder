@@ -147,6 +147,18 @@ function stakeLabel() {
   return money(slip.stake);
 }
 
+// Receiving props only for real pass-catchers: 3+ catches in a normal game (median of his last 10),
+// so a guy who catches 1-2 balls doesn't sneak in on an "Over 0.5 Rec" or "Over 3.5 Rec Yds" line.
+const MIN_CATCHES = 3;
+const CATCH_PROPS = new Set(["receptions", "receivingYards", "longReception"]);
+function isPassCatcher(rows) {
+  const recs = rows.slice(0, 10).map((r) => parseFloat(r.stats.receptions) || 0).sort((a, b) => a - b);
+  if (!recs.length) return false;
+  const m = recs.length >> 1;
+  const median = recs.length % 2 ? recs[m] : (recs[m - 1] + recs[m]) / 2;
+  return median >= MIN_CATCHES;
+}
+
 // Every qualifying Over/Under leg for one player in one game, scored.
 // yourWay: also allow custom lines FanDuel doesn't post (same-game parlays only).
 async function scorePlayer(g, p, totalPct = 0.5, yourWay = false) {
@@ -161,8 +173,10 @@ async function scorePlayer(g, p, totalPct = 0.5, yourWay = false) {
   const factor = opponentFactor(opp.id);
   const last5 = rows.slice(0, 5);
   const out = [];
+  const lowCatch = sportOf(state.league) === "football" && !isPassCatcher(rows);
   for (const [key, l] of Object.entries(lines)) {
     const statKey = l.statKey || key;
+    if (lowCatch && CATCH_PROPS.has(key)) continue; // no catch/yardage props on players who barely catch the ball
     const mu = await matchupFor(opp.id, p.pos, key).catch(() => null);
     const est = (0.6 * avg(last5, statKey) + 0.4 * avg(rows, statKey)) * factor;
     if (!l.yes) cheatNote({ g, p, team, opp, key, statKey, l, rows, season, label: PROP_LABEL[key] || key, tough: !!mu?.tough });
